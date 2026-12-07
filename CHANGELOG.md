@@ -1,5 +1,12 @@
 # credential-handler-polyfill ChangeLog
 
+## 4.2.0 - 2026-12-dd
+
+### Added
+- `interact()` opens the mediator's first party window with the user's click
+  when the mediator asks for one, so the user does not click a second time in
+  the mediator. `get()` and `store()` are unchanged.
+
 ## 4.1.0 - 2026-06-26
 
 ### Added

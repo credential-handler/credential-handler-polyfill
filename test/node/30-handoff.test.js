@@ -12,9 +12,11 @@ import test from 'node:test';
 const HANDOFF_URL = 'https://mediator.example/mediator/handoff';
 const REQUEST = {web: {protocols: {interact: 'https://exchange.example/abc'}}};
 
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
 // installs fake browser globals and returns the container with what it did
 function setup({
-  available = true, isActive = true, blocked = false, pending = false
+  isActive = true, blocked = false, pending = false, init
 } = {}) {
   const opened = [];
   const sent = [];
@@ -43,8 +45,11 @@ function setup({
   };
   const injector = {define() {}, get: () => remote};
   const credentials = new CredentialsContainer(injector, {
-    handoff: {url: HANDOFF_URL, available}
+    handoffUrl: HANDOFF_URL
   });
+  if(init) {
+    credentials._init = init;
+  }
   return {credentials, opened, sent};
 }
 
@@ -65,14 +70,40 @@ test('the window is closed when the request ends', async () => {
 
 test('an abort closes the window and lets the next request open one',
   async () => {
-    const {credentials, opened} = setup({pending: true});
+    const {credentials, opened, sent} = setup({pending: true});
     const controller = new AbortController();
     credentials._get(REQUEST, {handoff: true, signal: controller.signal});
+    // let the request go to the mediator, where it stays pending
+    await tick();
+    assert.equal(sent.length, 1);
     controller.abort();
     assert.equal(opened[0].closed, true);
     credentials._get(REQUEST, {handoff: true});
     assert.equal(opened.length, 2);
   });
+
+test('an abort before the request is sent sends no request', async () => {
+  let ready;
+  const init = new Promise(resolve => ready = resolve);
+  const {credentials, opened, sent} = setup({init});
+  const controller = new AbortController();
+  const result = credentials._get(
+    REQUEST, {handoff: true, signal: controller.signal});
+  controller.abort();
+  ready();
+  await assert.rejects(result, {name: 'AbortError'});
+  assert.equal(opened[0].closed, true);
+  assert.deepEqual(sent, []);
+});
+
+test('a second request opens no window while the first has one', async () => {
+  const {credentials, opened, sent} = setup({pending: true});
+  credentials._get(REQUEST, {handoff: true});
+  credentials._get(REQUEST, {handoff: true});
+  await tick();
+  assert.equal(opened.length, 1);
+  assert.deepEqual(sent[1], [REQUEST]);
+});
 
 test('get() opens no window and sends the request only', async () => {
   const {credentials, opened, sent} = setup();
@@ -82,7 +113,6 @@ test('get() opens no window and sends the request only', async () => {
 });
 
 const NO_WINDOW_CASES = [
-  ['the mediator did not ask for a window', {available: false}],
   ['there is no user activation', {isActive: false}],
   ['the browser blocks the window', {blocked: true}]
 ];
